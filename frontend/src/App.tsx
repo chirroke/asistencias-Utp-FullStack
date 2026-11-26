@@ -9,18 +9,18 @@ import {
 } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/Authcontext';
 import { LoginPage } from './pages/auth/LoginPage';
-import { CambiarContrasenaPage } from './pages/auth/CambiarContrasenaPage';
-import { DocenteDashboard } from './pages/docente/DocenteDashboard';
-import DocenteProyeccion from './pages/docente/DocenteProyeccion';
-import { DocenteHistorial } from './pages/docente/DocenteHistorial';
-import { AdminDashboard } from './pages/admin/AdminDashboard';
-import { AdminDocentesPage } from './pages/admin/AdminDocentesPage';
-import { AdminIncidencias } from './pages/admin/AdminIncidencias';
-import { AdminAlumnosPage } from './pages/admin/AdminAlumnosPage';
-import { AdminCursosPage } from './pages/admin/AdminCursosPage';
-import { AlumnoDashboard } from './pages/alumno/AlumnoDashboard';
-import { DocenteJustificaciones } from './pages/docente/DocenteJustificaciones';
-import { DocenteReprogramarPage } from './pages/docente/DocenteReprogramarPage';
+const CambiarContrasenaPage = lazy(() => import('./pages/auth/CambiarContrasenaPage').then((module) => ({ default: module.CambiarContrasenaPage })));
+const DocenteDashboard = lazy(() => import('./pages/docente/DocenteDashboard').then((module) => ({ default: module.DocenteDashboard })));
+const DocenteProyeccion = lazy(() => import('./pages/docente/DocenteProyeccion'));
+const DocenteHistorial = lazy(() => import('./pages/docente/DocenteHistorial').then((module) => ({ default: module.DocenteHistorial })));
+const AdminDashboard = lazy(() => import('./pages/admin/AdminDashboard').then((module) => ({ default: module.AdminDashboard })));
+const AdminDocentesPage = lazy(() => import('./pages/admin/AdminDocentesPage').then((module) => ({ default: module.AdminDocentesPage })));
+const AdminIncidencias = lazy(() => import('./pages/admin/AdminIncidencias').then((module) => ({ default: module.AdminIncidencias })));
+const AdminAlumnosPage = lazy(() => import('./pages/admin/AdminAlumnosPage').then((module) => ({ default: module.AdminAlumnosPage })));
+const AdminCursosPage = lazy(() => import('./pages/admin/AdminCursosPage').then((module) => ({ default: module.AdminCursosPage })));
+const AlumnoDashboard = lazy(() => import('./pages/alumno/AlumnoDashboard').then((module) => ({ default: module.AlumnoDashboard })));
+const DocenteJustificaciones = lazy(() => import('./pages/docente/DocenteJustificaciones').then((module) => ({ default: module.DocenteJustificaciones })));
+const DocenteReprogramarPage = lazy(() => import('./pages/docente/DocenteReprogramarPage').then((module) => ({ default: module.DocenteReprogramarPage })));
 import { ProtectedRoute } from './components/ProtectedRoute';
 import { abrirSesion } from './services/api';
 
@@ -111,6 +111,7 @@ export default function App() {
   return (
     <AuthProvider>
       <BrowserRouter>
+        <Suspense fallback={<div role="status" className="min-h-screen bg-slate-50 p-8 text-center text-sm text-slate-600">Cargando página…</div>}>
         <Routes>
           <Route path="/login" element={<LoginPage />} />
           <Route path="/cuenta/cambiar-contrasena" element={<ProtectedRoute allowedRoles={['docente', 'alumno', 'admin']}><CambiarContrasenaPage /></ProtectedRoute>} />
@@ -140,8 +141,8 @@ export default function App() {
               </ProtectedRoute>
             }
           />
-          <Route path="/docente/justificaciones" element={<ProtectedRoute allowedRoles={['docente']}><DocenteJustificaciones /></ProtectedRoute>} />
           <Route path="/docente/cursos/:cursoId/reprogramar" element={<ProtectedRoute allowedRoles={['docente']}><DocenteReprogramarPage /></ProtectedRoute>} />
+          <Route path="/docente/justificaciones" element={<ProtectedRoute allowedRoles={['docente']}><DocenteJustificaciones /></ProtectedRoute>} />
 
           {/* Admin */}
           <Route
@@ -180,6 +181,7 @@ export default function App() {
           <Route path="/" element={<RootRedirect />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
+      </Suspense>
       </BrowserRouter>
     </AuthProvider>
   );

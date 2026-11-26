@@ -90,7 +90,8 @@ class BackendIntegrationTest {
         double[] wrong=new double[128];Arrays.fill(wrong,1);upload("/api/alumno/asistencia/escanear",studentToken,Map.of("qr",qr,"embedding",Api.json(wrong)),"selfie","image/jpeg",jpeg,403);
         var ticket=request("GET","/api/asistencia/sesion/"+session+"/ws-ticket",teacherToken,null,200).json.path("ticket").asText();var received=new CountDownLatch(1);var message=new AtomicReference<String>();
         var ws=http.newWebSocketBuilder().buildAsync(URI.create("ws://127.0.0.1:"+port+"/ws/asistencia?ticket="+ticket),new WebSocket.Listener(){public void onOpen(WebSocket socket){socket.request(1);}public CompletionStage<?> onText(WebSocket socket,CharSequence text,boolean last){message.set(text.toString());received.countDown();socket.request(1);return null;}}).get(10,TimeUnit.SECONDS);
-        try{qr=request("POST","/api/asistencia/generar-qr",teacherToken,obj("sesion_id",session,"duracion_segundos",60),200).json.path("qr_code").asText();upload("/api/alumno/asistencia/escanear",studentToken,Map.of("qr",qr,"embedding",face),"selfie","image/jpeg",jpeg,201);assertTrue(received.await(5,TimeUnit.SECONDS));assertTrue(message.get().contains("asistencia_actualizada"));}finally{ws.sendClose(1000,"done").join();}
+        db.execute("UPDATE sesion_clase SET hora_inicio=now()-interval '25 minutes' WHERE id=:p1",session);
+        try{qr=request("POST","/api/asistencia/generar-qr",teacherToken,obj("sesion_id",session,"duracion_segundos",60),200).json.path("qr_code").asText();upload("/api/alumno/asistencia/escanear",studentToken,Map.of("qr",qr,"embedding",face),"selfie","image/jpeg",jpeg,201);assertEquals("tardanza",db.query("SELECT estado FROM asistencia WHERE sesion_id=:p1 AND alumno_id=:p2",session,student).get(0).get("estado"));assertTrue(received.await(5,TimeUnit.SECONDS));assertTrue(message.get().contains("asistencia_actualizada"));}finally{ws.sendClose(1000,"done").join();}
         upload("/api/alumno/asistencia/escanear",studentToken,Map.of("qr",qr,"embedding",face),"selfie","image/jpeg",jpeg,409);
         var rows=request("GET","/api/asistencia/sesion/"+session+"/asistencia-vivo",teacherToken,null,200).json.path("alumnos");assertEquals(2,rows.size());assertTrue(rows.toString().contains("data:image/jpeg;base64,"));
     }
@@ -136,5 +137,50 @@ class BackendIntegrationTest {
         var payload=request("POST","/api/asistencia/generar-qr",teacherToken,obj("sesion_id",sid),200).json.path("qr_code").asText();db.execute("UPDATE sesion_clase SET expira_en=now()-interval '1 second' WHERE id=:p1",sid);
         upload("/api/alumno/asistencia/escanear",studentToken,Map.of("qr",payload,"embedding",Api.json(new double[128])),"selfie","image/jpeg",jpeg,410);
         db.execute("UPDATE sesion_clase SET hora_fin_programada=now()-interval '1 second' WHERE id=:p1",sid);sessions.closeExpired();assertEquals("cerrada",db.query("SELECT estado FROM sesion_clase WHERE id=:p1",sid).get(0).get("estado"));assertEquals(2,number(db.query("SELECT COUNT(*) AS total FROM asistencia WHERE sesion_id=:p1 AND estado='falta'",sid).get(0).get("total")));
+    }
+
+    @Test @Order(9) void reportesConRolesYFormatos() throws Exception {
+        String path="/api/asistencia/cursos/"+course+"/reporte";
+        request("GET",path,otherToken,null,403);
+        request("GET","/api/admin/reporte",teacherToken,null,403);
+        request("GET",path+"?desde=2027-01-01&hasta=2026-01-01",teacherToken,null,400);
+        var xlsx=request("GET",path+"?formato=xlsx",teacherToken,null,200);
+        try (var book=new org.apache.poi.xssf.usermodel.XSSFWorkbook(new ByteArrayInputStream(xlsx.bytes))) {
+            assertEquals(2,book.getNumberOfSheets());
+            assertTrue(book.getSheet("Resumen").getLastRowNum()>=5);
+            assertTrue(book.getSheet("Detalle por sesión").getRow(3).getLastCellNum()>=4);
+        }
+        var bytes=request("GET","/api/admin/reporte?formato=pdf&cursoId="+course,adminToken,null,200).bytes;
+        var pdf=new com.lowagie.text.pdf.PdfReader(bytes);
+        try { assertTrue(pdf.getNumberOfPages()>0); } finally { pdf.close(); }
+    }
+
+    @Test @Order(10) void alertasTrasCerrarClases() throws Exception {
+        for (int i=0;i<3;i++) {
+            String id=request("POST","/api/asistencia/abrir-sesion",teacherToken,obj("curso_id",course),201).json.path("sesion").path("id").asText();
+            request("POST","/api/asistencia/sesion/"+id+"/cerrar",teacherToken,obj(),200);
+        }
+        assertTrue(request("GET","/api/docente/riesgo",teacherToken,null,200).json.path("alumnos").size()>0);
+        assertEquals(0,request("GET","/api/docente/riesgo",otherToken,null,200).json.path("alumnos").size());
+        var alertas=request("GET","/api/alumno/resumen",absentToken,null,200).json.path("alertas");
+        assertEquals(1,alertas.size());
+        String path="/api/alumno/alertas/"+alertas.get(0).get("id").asText()+"/leer";
+        assertEquals(0,request("POST",path,studentToken,obj(),200).json.path("actualizadas").asInt());
+        assertEquals(1,request("POST",path,absentToken,obj(),200).json.path("actualizadas").asInt());
+    }
+
+    @Test @Order(11) void programacionYConflictos() throws Exception {
+        String path="/api/docente/cursos/"+course+"/programaciones";
+        var fecha=java.time.LocalDate.now(java.time.ZoneId.of("America/Lima")).plusDays(2).toString();
+        var body=obj("fecha",fecha,"horaInicio","08:00","horaFin","09:00","motivo","Práctica del curso");
+        request("POST",path,otherToken,body,403);
+        String id=request("POST",path,teacherToken,body,200).json.path("sesionId").asText();
+        request("POST",path,teacherToken,body,409);
+        body.put("sesionId",id); body.put("horaFin","10:00");
+        request("POST",path,teacherToken,body,200);
+        assertEquals("10:00",request("GET",path,teacherToken,null,200).json.path("sesiones").get(0).path("horaFin").asText());
+        request("POST","/api/asistencia/abrir-sesion",teacherToken,obj("curso_id",course),409);
+        db.execute("UPDATE sesion_clase SET hora_inicio=now()-interval '5 minutes',hora_fin_programada=now()+interval '30 minutes' WHERE id=:p1",UUID.fromString(id));
+        assertEquals(id,request("POST","/api/asistencia/abrir-sesion",teacherToken,obj("curso_id",course),200).json.path("sesion").path("id").asText());
     }
 }

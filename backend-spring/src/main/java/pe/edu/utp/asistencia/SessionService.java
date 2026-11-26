@@ -7,7 +7,8 @@ import org.springframework.scheduling.annotation.Scheduled;
 @Service
 public class SessionService {
     private final SqlRepository db;private final TransactionTemplate tx;private final LiveAttendance live;
-    public SessionService(SqlRepository db,TransactionTemplate tx,LiveAttendance live){this.db=db;this.tx=tx;this.live=live;}
+    private final RiesgoService riesgo;
+    public SessionService(SqlRepository db,TransactionTemplate tx,LiveAttendance live,RiesgoService riesgo){this.riesgo=riesgo;this.db=db;this.tx=tx;this.live=live;}
     public Map<String,Object> access(UUID id,CurrentUser user,boolean lock){
         user.roles("docente","admin");
         if(lock)db.query("SELECT id FROM sesion_clase WHERE id=:p1 FOR UPDATE",id);
@@ -16,9 +17,9 @@ public class SessionService {
     }
     public void active(Map<String,Object> s){if(!"activa".equals(s.get("estado")))throw error(409,"La sesión ya está cerrada.");}
     public void close(UUID id,String type,UUID by){
-        var row=required(db.query("SELECT estado FROM sesion_clase WHERE id=:p1 FOR UPDATE",id),404,"Sesión no encontrada.");
+        var row=required(db.query("SELECT estado,curso_id FROM sesion_clase WHERE id=:p1 FOR UPDATE",id),404,"Sesión no encontrada.");
         if(!"activa".equals(row.get("estado")))return;
-        db.update("cerrarSesionInterna-1",id);db.update("cerrarSesionInterna-2",id,type,by);live.publish(id,"sesion_cerrada");
+        db.update("cerrarSesionInterna-1",id);db.update("cerrarSesionInterna-2",id,type,by);riesgo.generarAlertas((UUID)row.get("curso_id"));live.publish(id,"sesion_cerrada");
     }
     @Scheduled(fixedDelayString="${app.auto-close-ms}") public void closeExpired(){
         try{for(var row:db.query("SELECT id FROM sesion_clase WHERE estado='activa' AND hora_fin_programada < now()"))tx.executeWithoutResult(s->close((UUID)row.get("id"),"automatico",null));}

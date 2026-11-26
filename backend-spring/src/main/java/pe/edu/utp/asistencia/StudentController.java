@@ -16,7 +16,12 @@ public class StudentController {
     @GetMapping("/resumen") public Map<String,Object> summary(){
         var u=student();var info=required(db.rows("obtenerResumen-1",u.id()),404,"No existe un perfil de alumno para esta cuenta.");info.put("codigo",info.get("codigo_alumno"));var courses=db.rows("obtenerResumen-2",u.id());
         int classes=0,present=0,absent=0,justified=0;for(var c:courses){classes+=number(c.get("total_clases"));present+=number(c.get("presentes"));absent+=number(c.get("faltas"));justified+=number(c.get("justificadas"));}
-        return obj("alumno",info,"resumen",obj("clases",classes,"presentes",present,"faltas",absent,"justificadas",justified,"porcentajeFaltas",classes==0?0:Math.round(absent*1000.0/classes)/10.0),"cursos",courses,"justificaciones",db.rows("obtenerResumen-3",u.id()),"historial",db.rows("obtenerResumen-4",u.id()),"faltasJustificables",db.rows("obtenerResumen-5",u.id()));
+        return obj("alertas",db.rows("alertasAlumno",u.id()),"alumno",info,"resumen",obj("clases",classes,"presentes",present,"faltas",absent,"justificadas",justified,"porcentajeFaltas",classes==0?0:Math.round(absent*1000.0/classes)/10.0),"cursos",courses,"justificaciones",db.rows("obtenerResumen-3",u.id()),"historial",db.rows("obtenerResumen-4",u.id()),"faltasJustificables",db.rows("obtenerResumen-5",u.id()));
+    }
+    @PostMapping({"/alertas/{id}/leer","/alertas/leer-todas"})
+    public Map<String,Object> leer(@PathVariable(required=false) UUID id) {
+        int actualizadas=db.execute("UPDATE alerta_riesgo SET leida=true,leida_en=now() WHERE alumno_id=:p1 AND NOT leida AND (CAST(:p2 AS uuid) IS NULL OR id=:p2)",student().id(),id);
+        return obj("actualizadas",actualizadas);
     }
     @PostMapping("/perfil/rostro") public Map<String,Object> enrollFace(@RequestParam Map<String,String>b,@RequestParam(required=false)MultipartFile selfie){
         var u=student();byte[] bytes=file(selfie,true);double[] face=embedding(str(b,"embedding"));required(db.rows("registrarRostroAlumno-1",bytes,json(face),"face-api-1.7.15",u.id()),404,"No existe un perfil de alumno para esta cuenta.");return obj("message","Foto y patrón facial registrados. Ya puedes marcar asistencia con QR.","embeddingRegistrado",true);
@@ -29,8 +34,10 @@ public class StudentController {
         if(db.rows("registrarConQR-2",s.get("curso_id"),u.id()).isEmpty())throw error(403,"No estás matriculado en este curso.");
         var faces=db.rows("registrarConQR-3",u.id());if(faces.isEmpty()||faces.get(0).get("rostro_embedding")==null)throw error(409,"Primero registra tu foto facial desde Perfil → Seguridad biométrica.");
         double distance=faceDistance(embedding(str(faces.get(0),"rostro_embedding")),face);if(distance>threshold)throw error(403,"El rostro no coincide con el que registraste. Reintenta o solicita marcación manual al docente.");
-        var attendance=required(db.rows("registrarConQR-4",sid,u.id(),bytes,Math.max(0,Math.min(1,1-distance))),409,"Tu asistencia ya fue registrada para esta sesión.");live.publish(sid,"asistencia_actualizada");
-        return obj("message","Asistencia registrada.","curso",s.get("curso"),"seccion",s.get("seccion"),"registrado_en",attendance.get("registrado_en"));
+        long late=Math.max(0,java.time.Duration.between((Instant)s.get("hora_inicio"),Instant.now()).toMinutes()-((Number)s.get("tolerancia_marcado_min")).intValue());
+        String state=late>0?"tardanza":"presente";
+        var attendance=required(db.rows("registrarConQR-4",sid,u.id(),bytes,Math.max(0,Math.min(1,1-distance)),state,late),409,"Tu asistencia ya fue registrada para esta sesión.");live.publish(sid,"asistencia_actualizada");
+        return obj("message",late>0?"Asistencia registrada con tardanza ("+late+" min).":"Asistencia registrada.","estado",state,"minutos_tardanza",late,"curso",s.get("curso"),"seccion",s.get("seccion"),"registrado_en",attendance.get("registrado_en"));
     }
     @PostMapping("/justificaciones") @ResponseStatus(HttpStatus.CREATED) @Transactional public Map<String,Object> justify(@RequestParam Map<String,String>b,@RequestParam(required=false)MultipartFile evidencia){
         var u=student();UUID id=uuid(b.get("asistencia_id"));String reason=text(b,"motivo");if(reason.length()<5)throw error(400,"Describe el motivo con un mínimo de 5 caracteres.");byte[] bytes=file(evidencia,false);

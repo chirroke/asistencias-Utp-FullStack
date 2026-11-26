@@ -2,7 +2,7 @@ SELECT
         u.id,
         al.codigo_alumno AS codigo,
         u.nombres || ' ' || u.apellidos AS nombre,
-        a.estado,
+        a.estado, a.minutos_tardanza,
         to_char(a.registrado_en, 'HH24:MI:SS') AS hora,
         a.puntaje_facial,
         encode(a.foto_marcacion, 'base64') AS foto_marcacion

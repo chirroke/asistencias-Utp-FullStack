@@ -12,7 +12,7 @@ SELECT c.id, c.codigo, c.nombre, c.seccion, d.nombres || ' ' || d.apellidos AS d
        ) activa ON TRUE
        LEFT JOIN LATERAL (
          SELECT COUNT(DISTINCT s.id) FILTER (WHERE s.estado = 'cerrada') AS total_clases,
-                COUNT(a.id) FILTER (WHERE a.estado = 'presente') AS presentes,
+                COUNT(a.id) FILTER (WHERE a.estado IN ('presente','tardanza')) AS presentes,
                 COUNT(a.id) FILTER (WHERE a.estado = 'falta') AS faltas,
                 COUNT(a.id) FILTER (WHERE a.estado = 'justificada') AS justificadas
          FROM sesion_clase s LEFT JOIN asistencia a ON a.sesion_id = s.id AND a.alumno_id = m.alumno_id

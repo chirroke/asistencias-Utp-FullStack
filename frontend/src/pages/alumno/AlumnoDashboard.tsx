@@ -6,12 +6,13 @@ import {
   FileText, Fingerprint, Home, LogOut, ShieldCheck, Upload, UserRound,
 } from 'lucide-react';
 import { useAuth } from '../../context/Authcontext';
-import { enviarJustificacion, obtenerResumenAlumno } from '../../services/api';
+import { enviarJustificacion, marcarAlertaLeida, obtenerResumenAlumno } from '../../services/api';
 
 type CursoAlumno = { id: string; codigo: string; nombre: string; seccion: string; docente: string | null; sesion_activa_id: string | null; total_clases: number; presentes: number; faltas: number; justificadas: number };
 type Falla = { asistencia_id: string; fecha: string; curso_id: string; curso: string; seccion: string };
 type Solicitud = { id: string; motivo: string; estado: string; creado_en: string; archivo_nombre: string | null; curso: string; fecha_sesion: string };
 type Registro = { asistencia_id: string; estado: 'presente' | 'tardanza' | 'falta' | 'justificada'; registrado_en: string | null; sesion_id: string; fecha: string; hora_inicio: string; curso_id: string; curso: string; codigo: string; seccion: string };
+type AlertaRiesgo = { id: string; nivel: 'advertencia' | 'critico'; porcentaje_asistencia: number; umbral_aplicado: number; leida: boolean; codigo: string; curso: string; seccion: string };
 type Resumen = {
   alumno: { nombres: string; apellidos: string; codigo: string; correo?: string };
   resumen: { clases: number; presentes: number; faltas: number; justificadas: number; porcentajeFaltas: number };
@@ -19,6 +20,7 @@ type Resumen = {
   justificaciones: Solicitud[];
   faltasJustificables: Falla[];
   historial: Registro[];
+  alertas?: AlertaRiesgo[];
 };
 
 type Vista = 'inicio' | 'reporte' | 'justificar' | 'perfil';
@@ -59,6 +61,15 @@ export const AlumnoDashboard = () => {
   }, []);
   useEffect(() => { void Promise.resolve().then(cargar); }, [cargar]);
 
+  const confirmarAlerta = async (id?: string) => {
+    try {
+      await marcarAlertaLeida(id);
+      setData((actual) => actual && ({ ...actual, alertas: (actual.alertas || []).map((alerta) => !id || alerta.id === id ? { ...alerta, leida: true } : alerta) }));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo actualizar la alerta.');
+    }
+  };
+
   const enviar = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!faltaId || !archivo || !descripcion.trim()) return;
@@ -95,10 +106,10 @@ export const AlumnoDashboard = () => {
         </div>
         <button onClick={() => void cargar()} aria-label="Actualizar información" className="shrink-0 rounded-full p-2 text-slate-300 hover:bg-white/10"><Bell size={18}/></button>
       </div>
-      <span className="mt-3 inline-flex items-center gap-1.5 rounded-full border border-emerald-400/30 bg-emerald-500/15 px-3 py-1 text-[10px] font-bold text-emerald-300"><span className="h-1.5 w-1.5 rounded-full bg-emerald-400"/> Matrícula activa</span>
+      <span className="mt-3 inline-flex items-center gap-1.5 rounded-full border border-emerald-400/30 bg-emerald-500/15 px-3 py-1 text-[10px] font-bold text-emerald-300"><span className="h-1.5 w-1.5 rounded-full bg-emerald-400"/> Matrícula Activa · 2026-I</span>
     </header> : <header className="sticky top-0 z-20 flex items-center gap-3 bg-[#002238] px-5 py-4 text-white shadow-md">
       <button onClick={() => setVista('inicio')} aria-label="Volver al inicio" className="rounded-full p-1.5 hover:bg-white/10"><ArrowLeft size={19}/></button>
-      <div><h1 className="text-base font-bold">{vista === 'reporte' ? 'Récord de Asistencia y DPI' : vista === 'justificar' ? 'Subir Justificación' : 'Mi Perfil'}</h1><p className="text-[11px] text-slate-300">{vista === 'justificar' ? 'La solicitud será revisada por el docente' : 'Asistencia UTP'}</p></div>
+      <div><h1 className="text-base font-bold">{vista === 'reporte' ? 'Récord de Asistencia y DPI' : vista === 'justificar' ? 'Subir Justificación' : 'Mi Perfil'}</h1><p className="text-[11px] text-slate-300">{vista === 'justificar' ? 'La solicitud será revisada por el docente' : 'Asistencia UTP · Ciclo 2026-I'}</p></div>
     </header>}
 
     <main className="space-y-3.5 px-4 pb-28 pt-4">
@@ -114,6 +125,22 @@ export const AlumnoDashboard = () => {
               {data.resumen.porcentajeFaltas >= 30 ? <AlertCircle size={16}/> : <CheckCircle2 size={16}/>}<span>{data.resumen.porcentajeFaltas >= 30 ? 'Superaste el límite referencial de inasistencias.' : `Estado: ${data.resumen.porcentajeFaltas >= 20 ? 'ALERTA' : 'REGULAR'} · ${data.resumen.faltas} faltas registradas`}</span>
             </div>
           </section>
+
+          {(data.alertas || []).some((alerta) => !alerta.leida) && <section aria-label="Alertas de asistencia" className="space-y-2">
+            {(data.alertas || []).filter((alerta) => !alerta.leida).slice(0, 3).map((alerta) => {
+              const critico = alerta.nivel === 'critico';
+              const porcentajeFaltasAlerta = Math.max(0, 100 - alerta.porcentaje_asistencia);
+              return <article key={alerta.id} role="alert" className={`rounded-xl border p-3 ${critico ? 'border-red-200 bg-red-50 text-red-800' : 'border-amber-200 bg-amber-50 text-amber-900'}`}>
+                <div className="flex items-start justify-between gap-3">
+                  <div><p className="text-xs font-bold">{critico ? 'Riesgo crítico de inasistencia' : 'Alerta de inasistencias'}</p>
+                    <p className="mt-1 text-[11px]">{alerta.codigo} · {alerta.curso} · Sección {alerta.seccion}: {porcentajeFaltasAlerta.toFixed(1)}% de faltas. Umbral: {alerta.umbral_aplicado}%.</p>
+                  </div>
+                  <button type="button" onClick={() => void confirmarAlerta(alerta.id)} className="shrink-0 rounded-lg border border-current/20 px-2.5 py-1.5 text-[10px] font-bold">Entendido</button>
+                </div>
+              </article>;
+            })}
+            {(data.alertas || []).filter((alerta) => !alerta.leida).length > 3 && <button type="button" onClick={() => void confirmarAlerta()} className="w-full py-1 text-center text-[11px] font-semibold text-slate-500 underline">Marcar todas como leídas</button>}
+          </section>}
 
           <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
             <div className="flex items-center justify-between border-b border-slate-100 p-4">
@@ -146,7 +173,7 @@ export const AlumnoDashboard = () => {
         {vista === 'reporte' && <>
           <label className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs text-slate-500"><BookOpen size={15}/><select value={cursoReporte} onChange={(event) => setCursoReporte(event.target.value)} className="min-w-0 flex-1 bg-transparent text-sm text-slate-700 outline-none">{data.cursos.map((curso) => <option key={curso.id} value={curso.id}>{curso.nombre} ({curso.seccion})</option>)}</select></label>
           <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"><h2 className="text-xs font-extrabold uppercase tracking-wide text-slate-500">Resumen DPI</h2><div className="mt-3 grid grid-cols-3 gap-2 text-center">{[{n: data.cursos.find((curso) => curso.id === cursoReporte)?.presentes || 0, label: 'Asistidas', color: 'text-emerald-600'}, {n: faltasPorCurso, label: 'Faltas', color: 'text-red-600'}, {n: data.cursos.find((curso) => curso.id === cursoReporte)?.justificadas || 0, label: 'Justificadas', color: 'text-blue-600'}].map((item) => <div key={item.label} className="rounded-xl bg-slate-50 p-3"><b className={`text-xl ${item.color}`}>{item.n}</b><p className="mt-1 text-[10px] text-slate-500">{item.label}</p></div>)}</div><div className="mt-4 h-2 overflow-hidden rounded-full bg-slate-100"><div className={`h-full ${porcentajeFaltasCurso >= 30 ? 'bg-red-500' : porcentajeFaltasCurso >= 20 ? 'bg-amber-500' : 'bg-emerald-500'}`} style={{ width: `${Math.min(100, porcentajeFaltasCurso / 30 * 100)}%` }}/></div><div className="mt-1 flex justify-between text-[9px] text-slate-400"><span>{porcentajeFaltasCurso}% inasistencias</span><span className="text-amber-600">Alerta 20%</span><span className="text-red-600">Límite 30%</span></div></section>
-          <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"><h2 className="mb-2 text-xs font-extrabold uppercase tracking-wide text-slate-500">Historial de sesiones</h2>{asistencias.length ? <div className="divide-y divide-slate-100">{asistencias.map((registro) => <article key={registro.asistencia_id} className="py-3"><div className="flex items-start justify-between gap-2"><div><p className="text-sm font-bold text-[#002b49]">{fechaCorta(registro.fecha)} · {registro.curso}</p><p className="mt-1 text-[11px] text-slate-400">{registro.hora_inicio?.slice(0, 5) || 'Hora no registrada'} · Sección {registro.seccion}</p></div><span className={`shrink-0 rounded-full px-2.5 py-1 text-[10px] font-bold capitalize ${registro.estado === 'presente' ? 'bg-emerald-100 text-emerald-700' : registro.estado === 'falta' ? 'bg-red-100 text-red-700' : 'bg-blue-100 text-blue-700'}`}>{registro.estado}</span></div>{registro.estado === 'falta' && data.faltasJustificables.some((falta) => falta.asistencia_id === registro.asistencia_id) && <button onClick={() => { setFaltaId(registro.asistencia_id); const falta = data.faltasJustificables.find((item) => item.asistencia_id === registro.asistencia_id); setCursoJustificar(falta?.curso_id || ''); setVista('justificar'); }} className="mt-2 rounded-lg border border-blue-100 bg-blue-50 px-3 py-1.5 text-[10px] font-bold text-blue-700">Justificar falta →</button>}</article>)}</div> : <p className="py-8 text-center text-xs text-slate-400">Aún no hay sesiones cerradas para este curso.</p>}</section>
+          <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"><h2 className="mb-2 text-xs font-extrabold uppercase tracking-wide text-slate-500">Historial de sesiones</h2>{asistencias.length ? <div className="divide-y divide-slate-100">{asistencias.map((registro) => <article key={registro.asistencia_id} className="py-3"><div className="flex items-start justify-between gap-2"><div><p className="text-sm font-bold text-[#002b49]">{fechaCorta(registro.fecha)} · {registro.curso}</p><p className="mt-1 text-[11px] text-slate-400">{registro.hora_inicio?.slice(0, 5) || 'Hora no registrada'} · Sección {registro.seccion}</p></div><span className={`shrink-0 rounded-full px-2.5 py-1 text-[10px] font-bold capitalize ${registro.estado === 'presente' ? 'bg-emerald-100 text-emerald-700' : registro.estado === 'tardanza' ? 'bg-amber-100 text-amber-800' : registro.estado === 'falta' ? 'bg-red-100 text-red-700' : 'bg-blue-100 text-blue-700'}`}>{registro.estado}</span></div>{registro.estado === 'falta' && data.faltasJustificables.some((falta) => falta.asistencia_id === registro.asistencia_id) && <button onClick={() => { setFaltaId(registro.asistencia_id); const falta = data.faltasJustificables.find((item) => item.asistencia_id === registro.asistencia_id); setCursoJustificar(falta?.curso_id || ''); setVista('justificar'); }} className="mt-2 rounded-lg border border-blue-100 bg-blue-50 px-3 py-1.5 text-[10px] font-bold text-blue-700">Justificar falta →</button>}</article>)}</div> : <p className="py-8 text-center text-xs text-slate-400">Aún no hay sesiones cerradas para este curso.</p>}</section>
           <button disabled className="flex w-full cursor-not-allowed items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white py-3 text-xs font-bold text-slate-400" title="Disponible en una siguiente entrega"><Download size={15}/> Descargar récord oficial en PDF</button>
         </>}
 
@@ -166,8 +193,8 @@ export const AlumnoDashboard = () => {
         </>}
 
         {vista === 'perfil' && <>
-          <section className="bg-[#002b49] px-5 py-7 text-center text-white"><div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-[#c8102e] text-xl font-extrabold">{iniciales.toUpperCase()}</div><h2 className="mt-3 text-lg font-extrabold">{nombre}</h2><p className="mt-1 text-xs text-slate-300">{data.alumno.codigo}{user?.carrera ? ` · ${user.carrera}` : ''}</p>{user?.ciclo && <p className="mt-1 text-xs text-slate-300">{user.ciclo}{user.sede ? ` · ${user.sede}` : ''}</p>}<span className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 px-3 py-1 text-[10px] font-bold text-emerald-300"><span className="h-1.5 w-1.5 rounded-full bg-emerald-400"/> Matrícula activa</span></section>
-          <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"><h3 className="mb-3 text-xs font-extrabold uppercase tracking-wide text-slate-500">Información académica</h3><dl className="divide-y divide-slate-100 text-xs">{[['Código Alumno', data.alumno.codigo], ['Carrera', user?.carrera || 'No registrada'], ['Ciclo', user?.ciclo || 'No registrado'], ['Sede', user?.sede || 'No registrada'], ['Correo', user?.correo || 'No registrado']].map(([label, value]) => <div key={label} className="flex justify-between gap-3 py-3"><dt className="text-slate-500">{label}</dt><dd className="text-right font-semibold text-[#002b49]">{value}</dd></div>)}</dl></section>
+          <section className="bg-[#002b49] px-5 py-7 text-center text-white"><div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-[#c8102e] text-xl font-extrabold">{iniciales.toUpperCase()}</div><h2 className="mt-3 text-lg font-extrabold">{nombre}</h2><p className="mt-1 text-xs text-slate-300">{data.alumno.codigo}{user?.carrera ? ` · ${user.carrera}` : ''}</p>{user?.ciclo && <p className="mt-1 text-xs text-slate-300">{user.ciclo}{user.sede ? ` · ${user.sede}` : ''}</p>}<span className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 px-3 py-1 text-[10px] font-bold text-emerald-300"><span className="h-1.5 w-1.5 rounded-full bg-emerald-400"/> Matrícula Activa 2026-I</span></section>
+          <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"><h3 className="mb-3 text-xs font-extrabold uppercase tracking-wide text-slate-500">Información académica</h3><dl className="divide-y divide-slate-100 text-xs">{[['Código Alumno', data.alumno.codigo], ['Carrera', user?.carrera || 'No registrada'], ['Ciclo', user?.ciclo || '2026-I'], ['Sede', user?.sede || 'No registrada'], ['Correo', user?.correo || 'No registrado']].map(([label, value]) => <div key={label} className="flex justify-between gap-3 py-3"><dt className="text-slate-500">{label}</dt><dd className="text-right font-semibold text-[#002b49]">{value}</dd></div>)}</dl></section>
           <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"><h3 className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wide text-slate-700"><Fingerprint size={17} className="text-blue-600"/> Seguridad biométrica</h3><div className="mt-3 flex items-center gap-3 rounded-xl border border-blue-100 bg-blue-50 p-3"><ShieldCheck size={20} className="text-blue-600"/><span className="flex-1"><b className="block text-xs text-blue-900">Reconocimiento facial</b><small className="text-[10px] text-blue-700">{user?.embeddingRegistrado ? 'Patrón registrado' : 'No registrado en tu cuenta'}</small></span><span className={`h-2 w-2 rounded-full ${user?.embeddingRegistrado ? 'bg-emerald-500' : 'bg-slate-300'}`}/></div><button onClick={() => navigate('/alumno/rostro')} className="mt-3 w-full rounded-xl border border-slate-200 py-2.5 text-xs font-bold text-[#002b49] hover:bg-slate-50">{user?.embeddingRegistrado ? 'Actualizar foto facial' : 'Registrar foto facial'}</button></section>
           <button onClick={logout} className="flex w-full items-center justify-center gap-2 rounded-xl border-2 border-[#c8102e] py-3 text-sm font-bold text-[#c8102e]"><LogOut size={16}/> Cerrar sesión</button>
         </>}

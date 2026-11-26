@@ -23,17 +23,18 @@ public class ReprogramacionController {
         if(!fecha.isAfter(LocalDate.now())||!inicio.isBefore(fin))throw error(400,"La nueva fecha debe ser futura y el horario válido.");
         if(motivo.length()<8||motivo.length()>1000)throw error(400,"Describe el motivo con al menos 8 caracteres.");
 
+        db.rows("abrirSesion-2","horario-docente:"+user.id());
         var origen=required(db.query("SELECT id,codigo,docente_id,periodo_id FROM curso WHERE id=:p1 AND eliminado_en IS NULL FOR UPDATE",cursoId),404,"No se encontró la sección de origen.");
         if(!user.id().toString().equals(origen.get("docente_id").toString()))throw error(403,"No tienes acceso a este curso.");
         var destino=required(db.query("SELECT id,codigo,seccion,docente_id,periodo_id,tolerancia_marcado_min,tolerancia_tardanza_min FROM curso WHERE id=:p1 AND eliminado_en IS NULL",destinoId),404,"No se encontró la sección destino.");
         if(!user.id().toString().equals(destino.get("docente_id").toString())||!origen.get("codigo").equals(destino.get("codigo"))||cursoId.equals(destinoId)||!origen.get("periodo_id").equals(destino.get("periodo_id")))throw error(400,"El destino debe ser otra sección del mismo curso y periodo asignada a ti.");
-        if(db.query("SELECT 1 FROM periodo_academico WHERE id=:p1 AND activo=TRUE",origen.get("periodo_id")).isEmpty())throw error(409,"El periodo académico no está activo.");
+        if(db.query("SELECT 1 FROM periodo_academico WHERE id=:p1 AND activo=TRUE AND :p2 BETWEEN fecha_inicio AND fecha_fin",origen.get("periodo_id"),fecha).isEmpty())throw error(409,"El periodo académico no está activo.");
 
         UUID nuevaSesion=UUID.randomUUID();
         var anterior=required(db.query("SELECT id,fecha,hora_inicio,hora_fin_programada FROM sesion_clase WHERE curso_id=:p1 AND estado='programada' AND fecha>=CURRENT_DATE AND NOT EXISTS(SELECT 1 FROM reprogramacion r WHERE r.sesion_anterior_id=sesion_clase.id) ORDER BY fecha,hora_inicio,id LIMIT 1 FOR UPDATE",cursoId),409,"No hay una clase futura pendiente de reprogramar en esta sección.");
         OffsetDateTime nuevoInicio=fecha.atTime(inicio).atZone(ZoneId.of("America/Lima")).toOffsetDateTime();
         OffsetDateTime nuevoFin=fecha.atTime(fin).atZone(ZoneId.of("America/Lima")).toOffsetDateTime();
-        if(!db.query("SELECT 1 FROM sesion_clase WHERE curso_id=:p1 AND fecha=:p2 AND estado='programada' AND hora_inicio < :p3 AND hora_fin_programada > :p4",destinoId,fecha,nuevoFin,nuevoInicio).isEmpty())throw error(409,"La sección destino ya tiene una clase programada en ese horario.");
+        if(!db.query("SELECT 1 FROM sesion_clase s JOIN curso c ON c.id=s.curso_id WHERE c.docente_id=:p1 AND s.id<>:p2 AND s.estado IN ('programada','activa') AND s.hora_inicio < :p3 AND s.hora_fin_programada > :p4",user.id(),anterior.get("id"),nuevoFin,nuevoInicio).isEmpty())throw error(409,"La sección destino ya tiene una clase programada en ese horario.");
 
         db.execute("UPDATE sesion_clase SET estado='reprogramada',actualizado_en=now(),actualizado_por=:p1 WHERE id=:p2 AND estado='programada'",user.id(),anterior.get("id"));
         db.execute("INSERT INTO sesion_clase(id,curso_id,fecha,hora_inicio,hora_fin_programada,estado,tolerancia_marcado_min,tolerancia_tardanza_min,creado_por) VALUES(:p1,:p2,:p3,:p4,:p5,'programada',:p6,:p7,:p8)",nuevaSesion,destinoId,fecha,nuevoInicio,nuevoFin,destino.get("tolerancia_marcado_min"),destino.get("tolerancia_tardanza_min"),user.id());

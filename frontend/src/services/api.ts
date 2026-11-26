@@ -162,6 +162,39 @@ export const obtenerHistorialCurso = async (cursoId: string, desde = '', hasta =
   return manejarRespuesta(response);
 };
 
+export const descargarReporteCurso = async (cursoId: string, formato: 'xlsx' | 'pdf', desde = '', hasta = '', general = false) => {
+  const params = new URLSearchParams({ formato });
+  if (desde) params.set('desde', desde);
+  if (hasta) params.set('hasta', hasta);
+  if (general && cursoId) params.set('cursoId', cursoId);
+  const ruta = general ? '/admin/reporte' : `/asistencia/cursos/${cursoId}/reporte`;
+  const response = await fetch(`${API_URL}${ruta}?${params}`, { headers: authHeaders() });
+  if (!response.ok) {
+    const errorData = await response.json().catch(() => ({}));
+    throw new ApiError(errorData.error || 'No se pudo generar el reporte.', response.status);
+  }
+  const nombre = /filename="([^"]+)"/.exec(response.headers.get('Content-Disposition') || '')?.[1]
+    || `reporte-asistencia.${formato}`;
+  return { blob: await response.blob(), nombre };
+};
+
+export type AlumnoEnRiesgo = {
+  curso_id: string; curso: string; codigo_curso: string; seccion: string;
+  alumno_id: string; nombre: string; codigo: string;
+  faltas: number; sesiones: number; porcentaje_faltas: number; nivel: 'advertencia' | 'critico'; limite_critico: number;
+};
+
+export const obtenerAlumnosEnRiesgo = async () => {
+  const response = await fetch(`${API_URL}/docente/riesgo`, { headers: authHeaders() });
+  return manejarRespuesta(response) as Promise<{ alumnos: AlumnoEnRiesgo[] }>;
+};
+
+export const marcarAlertaLeida = async (id?: string) => {
+  const path = id ? `/alumno/alertas/${id}/leer` : '/alumno/alertas/leer-todas';
+  const response = await fetch(`${API_URL}${path}`, { method: 'POST', headers: authHeaders() });
+  return manejarRespuesta(response);
+};
+
 export const obtenerDetalleSesion = async (sesionId: string) => {
   const response = await fetch(`${API_URL}/asistencia/sesion/${sesionId}/detalle`, {
     headers: { ...authHeaders() },
@@ -332,3 +365,11 @@ export const reprogramarClase = async (
 
 
 export const obtenerEvidenciaJustificacionDocente = (id: string) => obtenerArchivo(`/docente/justificaciones/${id}/evidencia`);
+
+export type ClaseProgramada = { id: string; fecha: string; horaInicio: string; horaFin: string };
+export const listarProgramaciones = async (cursoId: string): Promise<{ sesiones: ClaseProgramada[] }> =>
+  manejarRespuesta(await fetch(`${API_URL}/docente/cursos/${cursoId}/programaciones`, { headers: authHeaders() }));
+export const guardarProgramacion = async (cursoId: string, datos: { sesionId?: string; fecha: string; horaInicio: string; horaFin: string; motivo: string }): Promise<{ mensaje: string }> =>
+  manejarRespuesta(await fetch(`${API_URL}/docente/cursos/${cursoId}/programaciones`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', ...authHeaders() }, body: JSON.stringify(datos),
+  }));

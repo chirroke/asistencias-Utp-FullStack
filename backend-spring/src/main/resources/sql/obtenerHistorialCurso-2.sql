@@ -1,5 +1,5 @@
 SELECT s.id, s.fecha, s.hora_inicio, s.hora_fin_programada, s.hora_cierre_real, s.estado,
-              COUNT(a.id) FILTER (WHERE a.estado = 'presente') AS presentes,
+              COUNT(a.id) FILTER (WHERE a.estado IN ('presente','tardanza')) AS presentes,
               COUNT(m.alumno_id) AS matriculados
        FROM sesion_clase s
        LEFT JOIN matricula m ON m.curso_id = s.curso_id AND m.estado = 'activa'

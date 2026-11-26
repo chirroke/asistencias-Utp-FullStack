@@ -4,21 +4,22 @@ import { useAuth } from '../../context/Authcontext';
 import { QRCodeSVG } from 'qrcode.react';
 import { ArrowLeft, CalendarCheck, Check, Download, Plus, RefreshCw, Search, Users, X } from 'lucide-react';
 import {
+  API_URL,
   checkinDocente,
   generarQR,
   obtenerAsistenciaEnVivo,
   obtenerCheckinDocente,
   obtenerTicketAsistencia,
   registrarAsistenciaManual,
-  API_URL,
 } from '../../services/api';
 
 type AlumnoEnVivo = {
   id: string;
   nombre: string;
   codigo: string;
-  estado: 'presente' | 'falta' | 'justificada' | 'pendiente';
+  estado: 'presente' | 'tardanza' | 'falta' | 'justificada' | 'pendiente';
   hora?: string;
+  minutos_tardanza?: number | null;
   similitud?: string;
   foto?: string;
 };
@@ -28,6 +29,8 @@ interface Props {
   cursoNombre: string;
   cursoSeccion: string;
 }
+
+
 
 export function DocenteProyeccion({ sesionId, cursoNombre, cursoSeccion }: Props) {
   const [qrPayload, setQrPayload] = useState('');
@@ -151,7 +154,7 @@ export function DocenteProyeccion({ sesionId, cursoNombre, cursoSeccion }: Props
     };
   }, [cargarAsistencia, renovarQR, sesionId]);
 
-  const presentes = useMemo(() => alumnos.filter((a) => a.estado === 'presente').length, [alumnos]);
+  const presentes = useMemo(() => alumnos.filter((a) => a.estado === 'presente' || a.estado === 'tardanza').length, [alumnos]);
   const pendientes = alumnos.length - presentes;
   const porcentaje = alumnos.length ? Math.round((presentes / alumnos.length) * 100) : 0;
 
@@ -216,7 +219,7 @@ export function DocenteProyeccion({ sesionId, cursoNombre, cursoSeccion }: Props
           <div className="border-b border-white/10 bg-white/5 p-5">
             <div className="mb-4 flex items-center justify-between"><h2 className="flex items-center gap-2 font-bold"><Users size={18}/> Asistencia en Vivo</h2><span className={`h-2.5 w-2.5 rounded-full ${conectado ? 'bg-emerald-500' : 'bg-amber-500'}`}/></div>
             <div className="mb-4 grid grid-cols-2 gap-3">
-              <div className="flex flex-col items-center rounded-xl border border-emerald-500/20 bg-emerald-500/10 p-3"><span className="text-2xl font-black text-emerald-400">{presentes}</span><span className="text-[10px] font-bold uppercase text-emerald-400/70">Presentes</span></div>
+              <div className="flex flex-col items-center rounded-xl border border-emerald-500/20 bg-emerald-500/10 p-3"><span className="text-2xl font-black text-emerald-400">{presentes}</span><span className="text-[10px] font-bold uppercase text-emerald-400/70">Asistencias</span></div>
               <div className="flex flex-col items-center rounded-xl border border-red-500/20 bg-red-500/10 p-3"><span className="text-2xl font-black text-red-400">{pendientes}</span><span className="text-[10px] font-bold uppercase text-red-400/70">Pendientes</span></div>
             </div>
             <div className="mb-2 flex justify-between text-xs text-white/50"><span>{presentes} de {alumnos.length} alumnos</span><span className="text-emerald-400">{porcentaje}% asistencia</span></div>
@@ -227,9 +230,9 @@ export function DocenteProyeccion({ sesionId, cursoNombre, cursoSeccion }: Props
             {cargando && <p className="py-8 text-center text-xs text-white/50">Cargando alumnos...</p>}
             {!cargando && alumnos.length === 0 && <p className="py-8 text-center text-xs text-white/50">No hay alumnos matriculados en este curso.</p>}
             {alumnos.map((alumno) => <div key={alumno.id} className="flex items-center gap-3 rounded-xl border border-white/5 bg-white/5 p-3">
-              {alumno.foto ? <img src={alumno.foto} alt={`Selfie de ${alumno.nombre}`} className="h-11 w-11 shrink-0 rounded-full border-2 border-emerald-500 object-cover"/> : <div className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-xs font-bold ${alumno.estado === 'presente' ? 'bg-emerald-600' : 'bg-slate-700'}`}>{alumno.nombre.split(' ').slice(0, 2).map((n) => n[0]).join('').toUpperCase()}</div>}
-              <div className="min-w-0 flex-1"><p className="truncate text-sm font-semibold">{alumno.nombre}</p><p className="text-[10px] text-white/40">{alumno.codigo}{alumno.hora ? ` · ${alumno.hora}` : ''}</p></div>
-              <span className={`rounded-md px-2 py-1 text-[10px] font-bold uppercase ${alumno.estado === 'presente' ? 'bg-emerald-500/20 text-emerald-400' : 'bg-slate-500/20 text-slate-300'}`}>{alumno.estado}</span>
+              {alumno.foto ? <img src={alumno.foto} alt={`Selfie de ${alumno.nombre}`} className={`h-11 w-11 shrink-0 rounded-full border-2 ${alumno.estado === 'tardanza' ? 'border-amber-500' : 'border-emerald-500'} object-cover`}/> : <div className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-xs font-bold ${alumno.estado === 'presente' ? 'bg-emerald-600' : alumno.estado === 'tardanza' ? 'bg-amber-600' : 'bg-slate-700'}`}>{alumno.nombre.split(' ').slice(0, 2).map((n) => n[0]).join('').toUpperCase()}</div>}
+              <div className="min-w-0 flex-1"><p className="truncate text-sm font-semibold">{alumno.nombre}</p><p className="text-[10px] text-white/40">{alumno.codigo}{alumno.hora ? ` · ${alumno.hora}` : ''}{alumno.estado === 'tardanza' && alumno.minutos_tardanza ? ` · ${alumno.minutos_tardanza} min tarde` : ''}</p></div>
+              <span className={`rounded-md px-2 py-1 text-[10px] font-bold uppercase ${alumno.estado === 'presente' ? 'bg-emerald-500/20 text-emerald-400' : alumno.estado === 'tardanza' ? 'bg-amber-500/20 text-amber-300' : 'bg-slate-500/20 text-slate-300'}`}>{alumno.estado}</span>
             </div>)}
           </div>
         </aside>
