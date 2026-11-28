@@ -16,6 +16,9 @@ public class RiesgoService {
         this.advertencia=advertencia;
     }
 
+    public int umbralAdvertencia() { return advertencia; }
+    public int minimoSesiones() { return minimo; }
+
     public List<Map<String,Object>> alumnos(UUID docente, UUID curso) {
         return db.rows("riesgoActual",docente,curso,minimo,advertencia);
     }

@@ -93,6 +93,12 @@ class BackendIntegrationTest {
         db.execute("UPDATE sesion_clase SET hora_inicio=now()-interval '25 minutes' WHERE id=:p1",session);
         try{qr=request("POST","/api/asistencia/generar-qr",teacherToken,obj("sesion_id",session,"duracion_segundos",60),200).json.path("qr_code").asText();upload("/api/alumno/asistencia/escanear",studentToken,Map.of("qr",qr,"embedding",face),"selfie","image/jpeg",jpeg,201);assertEquals("tardanza",db.query("SELECT estado FROM asistencia WHERE sesion_id=:p1 AND alumno_id=:p2",session,student).get(0).get("estado"));assertTrue(received.await(5,TimeUnit.SECONDS));assertTrue(message.get().contains("asistencia_actualizada"));}finally{ws.sendClose(1000,"done").join();}
         upload("/api/alumno/asistencia/escanear",studentToken,Map.of("qr",qr,"embedding",face),"selfie","image/jpeg",jpeg,409);
+        var resumen = request("GET","/api/alumno/resumen",studentToken,null,200).json;
+        var curso = resumen.path("cursos").get(0);
+        assertEquals(0, curso.path("total_clases").asInt(-1));
+        assertEquals(0, curso.path("presentes").asInt(-1));
+        assertEquals(20, curso.path("umbral_riesgo_pct").asInt(-1));
+        assertTrue(resumen.has("advertenciaPct"));
         var rows=request("GET","/api/asistencia/sesion/"+session+"/asistencia-vivo",teacherToken,null,200).json.path("alumnos");assertEquals(2,rows.size());assertTrue(rows.toString().contains("data:image/jpeg;base64,"));
     }
     @Test @Order(4) void incidentsAndManualAttendance()throws Exception{
@@ -182,5 +188,18 @@ class BackendIntegrationTest {
         request("POST","/api/asistencia/abrir-sesion",teacherToken,obj("curso_id",course),409);
         db.execute("UPDATE sesion_clase SET hora_inicio=now()-interval '5 minutes',hora_fin_programada=now()+interval '30 minutes' WHERE id=:p1",UUID.fromString(id));
         assertEquals(id,request("POST","/api/asistencia/abrir-sesion",teacherToken,obj("curso_id",course),200).json.path("sesion").path("id").asText());
+    }
+
+    @Test @Order(12) void trasladoEntreSeccionesConservaLaSesionOriginal() throws Exception {
+        UUID destino = UUID.randomUUID();
+        db.execute("INSERT INTO curso (id,periodo_id,docente_id,codigo,nombre,seccion,tolerancia_marcado_min,tolerancia_tardanza_min,umbral_riesgo_pct,capacidad_alumnos) SELECT :p1,periodo_id,docente_id,codigo,nombre,'T2',10,10,25,5 FROM curso WHERE id=:p2",destino,course);
+        var fecha = java.time.LocalDate.now(java.time.ZoneId.of("America/Lima")).plusDays(1);
+        var body = obj("fecha",fecha.toString(),"horaInicio","12:00","horaFin","13:00","motivo","Ensayo de traslado");
+        request("POST","/api/docente/cursos/"+course+"/programaciones",teacherToken,body,200);
+        body.put("cursoDestinoId",destino);
+        var cambio = request("POST","/api/docente/cursos/"+course+"/reprogramar",teacherToken,body,200).json;
+        assertEquals("T2",cambio.path("seccionDestino").asText());
+        var historico = request("GET","/api/docente/reprogramaciones",teacherToken,null,200).json;
+        assertEquals(cambio.path("reprogramacionId").asText(),historico.get(0).path("id").asText());
     }
 }

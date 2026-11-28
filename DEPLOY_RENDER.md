@@ -39,7 +39,7 @@ cd "D:\TDG\UTP\UTP-CICLO10\FS\SistemaAsistenciaQR\SistemaAsistenciaQR\backend-sp
 .\Inicializar-Demo-Render.ps1
 ```
 
-El script solicita host, puerto, base, usuario y contraseña; la contraseña no se muestra. No compartas esos datos en el chat. El script se detiene si la base ya contiene `public.usuario`, para evitar borrar o sobrescribir tablas existentes. Ejecútalo una sola vez sobre la base recién creada.
+El script solicita host, puerto, base, usuario y contraseña; la contraseña no se muestra. No compartas esos datos en el chat. Para completar una base que ya contiene únicamente las cuentas sintéticas de esta demo, ejecuta el mismo script con -CompletarDemo. Las cuentas existentes conservan sus claves. Elige contraseñas privadas para las cuentas nuevas de cada rol.
 
 ## 5. Comprobar la aplicación
 
@@ -53,7 +53,7 @@ El script solicita host, puerto, base, usuario y contraseña; la contraseña no 
 | Administrador | `demo.admin@example.com` |
 | Alumna | `demo.alumno1@example.com` |
 
-Contraseña de demostración para esas cuentas: `Demo2026!`.
+En Render, usa la contraseña privada que configuraste al crear la cuenta de ese rol. La clave de ejemplo del archivo SQL corresponde a instalaciones locales. Para exponer, abre el QR desde D01 y utiliza la sesión programada de D03 para demostrar un traslado a D01.
 
 ## Límites del plan gratuito
 

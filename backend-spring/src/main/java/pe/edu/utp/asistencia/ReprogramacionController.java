@@ -20,7 +20,7 @@ public class ReprogramacionController {
         try{fecha=LocalDate.parse(text(body,"fecha"));inicio=LocalTime.parse(text(body,"horaInicio"));fin=LocalTime.parse(text(body,"horaFin"));}
         catch(Exception ex){throw error(400,"La fecha y el horario deben tener un formato válido.");}
         String motivo=text(body,"motivo");
-        if(!fecha.isAfter(LocalDate.now())||!inicio.isBefore(fin))throw error(400,"La nueva fecha debe ser futura y el horario válido.");
+        if(!fecha.isAfter(LocalDate.now(ZoneId.of("America/Lima")))||!inicio.isBefore(fin))throw error(400,"La nueva fecha debe ser futura y el horario válido.");
         if(motivo.length()<8||motivo.length()>1000)throw error(400,"Describe el motivo con al menos 8 caracteres.");
 
         db.rows("abrirSesion-2","horario-docente:"+user.id());

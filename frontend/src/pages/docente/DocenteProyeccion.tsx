@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/Authcontext';
 import { QRCodeSVG } from 'qrcode.react';
@@ -50,109 +50,155 @@ export function DocenteProyeccion({ sesionId, cursoNombre, cursoSeccion }: Props
   const navigate = useNavigate();
   const { user } = useAuth();
 
-  const cargarAsistencia = useCallback(async () => {
-    try {
-      const data = await obtenerAsistenciaEnVivo(sesionId);
-      setAlumnos(data.alumnos || []);
-      setError('');
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'No se pudo cargar la asistencia');
-    } finally {
-      setCargando(false);
-    }
-  }, [sesionId]);
-
-  const renovarQR = useCallback(async () => {
-    if (!navigator.onLine) {
-      setQrDisponible(false);
-      setQrPayload('');
-      setQrSeconds(0);
-      setErrorQR('Sin conexión. La proyección del QR está detenida hasta recuperar internet.');
-      return;
-    }
-    try {
-      const data = await generarQR(sesionId, 20);
-      if (!navigator.onLine) {
-        setQrDisponible(false);
-        setQrPayload('');
-        setQrSeconds(0);
-        setErrorQR('Sin conexión. La proyección del QR está detenida hasta recuperar internet.');
-        return;
-      }
-      setQrPayload(data.qr_code);
-      setQrSeconds(20);
-      setQrDisponible(true);
-      setErrorQR('');
-    } catch {
-      setQrPayload('');
-      setQrSeconds(0);
-      setQrDisponible(false);
-      setErrorQR('No se pudo renovar el QR. Verifica la conexión y que la sesión siga activa; se volverá a intentar.');
-    }
-  }, [sesionId]);
+  const actualizarLista = useRef<() => void>(() => {});
 
   useEffect(() => {
-    void Promise.resolve().then(cargarAsistencia);
-    void Promise.resolve().then(renovarQR);
-    void Promise.resolve().then(() => obtenerCheckinDocente(sesionId)).then((status) => setCheckedIn(status.registrado)).catch(() => undefined);
-    const qrTimer = window.setInterval(() => { if (navigator.onLine) void renovarQR(); }, 20_000);
-    const rosterTimer = window.setInterval(() => void cargarAsistencia(), 15_000);
-    const countdown = window.setInterval(() => setQrSeconds((s) => Math.max(0, s - 1)), 1_000);
-    let retryTimer = 0;
+    let disposed = false;
+    let loadingRoster = false;
+    let pendingRoster = false;
+    let updatingQr = false;
+    let expiresAt = 0;
+    let connecting = false;
     let socket: WebSocket | undefined;
-    let cancelled = false;
+    let retryTimer = 0;
+    let retryDelay = 1000;
+    const abort = new AbortController();
 
-    const alPerderConexion = () => {
+    async function refreshRoster() {
+      if (disposed || !navigator.onLine) return;
+      if (loadingRoster) {
+        pendingRoster = true;
+        return;
+      }
+      loadingRoster = true;
+      try {
+        const data = await obtenerAsistenciaEnVivo(sesionId, abort.signal);
+        if (!disposed) {
+          setAlumnos(data.alumnos || []);
+          setError('');
+        }
+      } catch (err) {
+        if (!disposed) setError(err instanceof Error ? err.message : 'No se pudo cargar la asistencia.');
+      } finally {
+        loadingRoster = false;
+        if (!disposed) setCargando(false);
+        if (pendingRoster) {
+          pendingRoster = false;
+          void refreshRoster();
+        }
+      }
+    }
+
+    function pauseQr(message: string) {
+      expiresAt = 0;
       setQrDisponible(false);
       setQrPayload('');
       setQrSeconds(0);
-      setErrorQR('Sin conexión. La proyección del QR está detenida hasta recuperar internet.');
-    };
-    const alRecuperarConexion = () => {
-      setQrDisponible(false);
-      setErrorQR('Conexión recuperada. Solicitando un QR vigente…');
-      void renovarQR();
-    };
-    window.addEventListener('offline', alPerderConexion);
-    window.addEventListener('online', alRecuperarConexion);
-    if (!navigator.onLine) alPerderConexion();
+      setErrorQR(message);
+    }
 
-    const connect = async () => {
+    async function refreshQr() {
+      if (disposed || updatingQr || !navigator.onLine) return;
+      updatingQr = true;
       try {
-        const { ticket } = await obtenerTicketAsistencia(sesionId);
-        if (cancelled) return;
-        const endpoint = new URL(API_URL, window.location.origin);
-        endpoint.protocol = endpoint.protocol === 'https:' ? 'wss:' : 'ws:';
-        endpoint.pathname = '/ws/asistencia';
-        endpoint.search = new URLSearchParams({ ticket }).toString();
-        socket = new WebSocket(endpoint);
-        socket.onopen = () => setConectado(true);
-        socket.onmessage = (event) => {
-          const message = JSON.parse(event.data);
-          if (message.sesionId === sesionId) void cargarAsistencia();
-        };
-        socket.onclose = () => {
-          setConectado(false);
-          if (!cancelled) retryTimer = window.setTimeout(connect, 2_000);
-        };
-        socket.onerror = () => socket?.close();
+        const data = await generarQR(sesionId, 20, abort.signal);
+        if (disposed || !navigator.onLine) return;
+        expiresAt = Date.parse(data.expira_en);
+        setQrSeconds(Math.max(0, Math.ceil((expiresAt - Date.now()) / 1000)));
+        setQrPayload(data.qr_code);
+        setQrDisponible(true);
+        setErrorQR('');
       } catch {
-        if (!cancelled) retryTimer = window.setTimeout(connect, 4_000);
+        if (!disposed) pauseQr('No se pudo renovar el QR. Reintentando…');
+      } finally {
+        updatingQr = false;
       }
-    };
-    void connect();
+    }
 
+    function scheduleReconnect() {
+      if (disposed || !navigator.onLine) return;
+      window.clearTimeout(retryTimer);
+      retryTimer = window.setTimeout(connect, retryDelay);
+      retryDelay = Math.min(retryDelay * 2, 30000);
+    }
+
+    async function connect() {
+      if (disposed || connecting || !navigator.onLine || (socket && socket.readyState < WebSocket.CLOSING)) return;
+      connecting = true;
+      try {
+        const { ticket } = await obtenerTicketAsistencia(sesionId, abort.signal);
+        if (disposed || !navigator.onLine) return;
+        const url = new URL(API_URL, window.location.origin);
+        url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+        url.pathname = '/ws/asistencia';
+        url.search = new URLSearchParams({ ticket }).toString();
+        const current = new WebSocket(url);
+        socket = current;
+        current.onopen = () => {
+          if (disposed || socket !== current) return;
+          retryDelay = 1000;
+          setConectado(true);
+          void refreshRoster();
+        };
+        current.onmessage = (event) => {
+          if (!disposed && socket === current && JSON.parse(event.data).sesionId === sesionId) void refreshRoster();
+        };
+        current.onclose = () => {
+          if (disposed || socket !== current) return;
+          socket = undefined;
+          setConectado(false);
+          scheduleReconnect();
+        };
+        current.onerror = () => current.close();
+      } catch {
+        scheduleReconnect();
+      } finally {
+        connecting = false;
+      }
+    }
+
+    function offline() {
+      window.clearTimeout(retryTimer);
+      socket?.close();
+      setConectado(false);
+      pauseQr('Sin conexión. La proyección se reanudará cuando vuelva internet.');
+    }
+    function online() {
+      retryDelay = 1000;
+      window.clearTimeout(retryTimer);
+      void refreshQr();
+      void refreshRoster();
+      void connect();
+    }
+    actualizarLista.current = refreshRoster;
+    void Promise.resolve().then(() => {
+      if (disposed) return;
+      if (navigator.onLine) online(); else offline();
+    });
+    void obtenerCheckinDocente(sesionId).then(status => {
+      if (!disposed) setCheckedIn(status.registrado);
+    }).catch(() => undefined);
+    const qrTimer = window.setInterval(refreshQr, 20000);
+    const rosterTimer = window.setInterval(() => {
+      if (socket?.readyState !== WebSocket.OPEN && !loadingRoster) void refreshRoster();
+    }, 15000);
+    const clock = window.setInterval(() => {
+      setQrSeconds(Math.max(0, Math.ceil((expiresAt - Date.now()) / 1000)));
+    }, 1000);
+    window.addEventListener('offline', offline);
+    window.addEventListener('online', online);
     return () => {
-      cancelled = true;
+      disposed = true;
+      abort.abort();
       window.clearInterval(qrTimer);
       window.clearInterval(rosterTimer);
-      window.clearInterval(countdown);
+      window.clearInterval(clock);
       window.clearTimeout(retryTimer);
-      window.removeEventListener('offline', alPerderConexion);
-      window.removeEventListener('online', alRecuperarConexion);
+      window.removeEventListener('offline', offline);
+      window.removeEventListener('online', online);
       socket?.close();
     };
-  }, [cargarAsistencia, renovarQR, sesionId]);
+  }, [sesionId]);
 
   const presentes = useMemo(() => alumnos.filter((a) => a.estado === 'presente' || a.estado === 'tardanza').length, [alumnos]);
   const pendientes = alumnos.length - presentes;
@@ -167,7 +213,7 @@ export function DocenteProyeccion({ sesionId, cursoNombre, cursoSeccion }: Props
       setAlumnoId('');
       setBuscarAlumno('');
       setMotivo('');
-      await cargarAsistencia();
+      actualizarLista.current();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'No se pudo registrar la asistencia');
     } finally {
@@ -205,7 +251,7 @@ export function DocenteProyeccion({ sesionId, cursoNombre, cursoSeccion }: Props
       <main className="flex flex-1 flex-col gap-4 p-3 sm:gap-6 sm:p-4 lg:min-h-0 lg:flex-row lg:overflow-hidden lg:p-5">
         <section className="flex min-h-[55vh] flex-1 flex-col items-center justify-center lg:min-h-0 lg:overflow-y-auto">
           <div className="relative flex shrink-0 flex-col items-center rounded-3xl bg-white p-5 text-slate-900 shadow-2xl sm:p-8">
-            {qrPayload && qrDisponible ? <QRCodeSVG value={qrPayload} size={320} level="M" fgColor="#002B49" className="h-auto w-[min(320px,65vw)]" /> : <div role="status" aria-live="polite" className="flex h-64 w-64 max-w-full items-center justify-center px-6 text-center text-sm text-slate-600 sm:h-80 sm:w-80">{errorQR || 'Generando QR vigente…'}</div>}
+            {qrPayload && qrDisponible && qrSeconds > 0 ? <QRCodeSVG value={qrPayload} size={320} level="M" fgColor="#002B49" className="h-auto w-[min(320px,65vw)]" /> : <div role="status" aria-live="polite" className="flex h-64 w-64 max-w-full items-center justify-center px-6 text-center text-sm text-slate-600 sm:h-80 sm:w-80">{errorQR || 'Generando QR vigente…'}</div>}
             <div className="mt-5 flex flex-col items-center sm:mt-8">
               <div className={`flex items-center gap-2 rounded-full px-4 py-2 text-sm font-bold ${qrDisponible ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-800'}`}><RefreshCw size={16} className={qrDisponible && qrSeconds < 5 ? 'animate-spin' : ''}/>{qrDisponible ? `Nuevo QR en ${qrSeconds}s` : 'QR pausado · reintentando'}</div>
               <p className="mt-3 text-xs text-slate-500">Token dinámico · se renueva automáticamente cada 20 segundos</p>

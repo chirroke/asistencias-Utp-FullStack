@@ -1,3 +1,5 @@
+param([switch]$CompletarDemo)
+
 $ErrorActionPreference = 'Stop'
 
 $psqlCommand = Get-Command psql -ErrorAction SilentlyContinue
@@ -36,16 +38,27 @@ try {
     $commonArgs = @('-X', '-w', '-h', $dbHost, '-p', $dbPort, '-U', $dbUser, '-d', $dbName)
     $exists = (& $psql @commonArgs '-tA' '-c' "SELECT to_regclass('public.usuario') IS NOT NULL;").Trim()
     if ($LASTEXITCODE -ne 0) { throw 'No se pudo conectar a PostgreSQL. Revisa los datos de conexion.' }
-    if ($exists -eq 't') { throw 'La base ya contiene public.usuario. Usa una base Render nueva y vacia; no se borraran ni reemplazaran tablas.' }
-
-    Write-Host 'Aplicando el esquema vacio...'
-    & $psql @commonArgs '-v' 'ON_ERROR_STOP=1' '-f' $schemaFile
-    if ($LASTEXITCODE -ne 0) { throw 'Falló la carga del esquema.' }
+    if ($exists -eq 't') {
+        if (-not $CompletarDemo) { throw 'El esquema ya existe. Para agregar solo los datos faltantes de la demo usa -CompletarDemo.' }
+        $soloDemo = & $psql @commonArgs '-At' '-c' "SELECT NOT EXISTS (SELECT 1 FROM public.usuario WHERE correo NOT IN ('demo.docente@example.com','demo.admin@example.com','demo.alumno1@example.com','demo.alumno2@example.com','demo.alumno3@example.com'));"
+        if ($LASTEXITCODE -ne 0 -or $soloDemo -ne 't') { throw 'La base contiene otras cuentas. Utiliza una base exclusiva de demostracion.' }
+    } else {
+        Write-Host 'Aplicando el esquema vacio...'
+        & $psql @commonArgs '-v' 'ON_ERROR_STOP=1' '-f' $schemaFile
+        if ($LASTEXITCODE -ne 0) { throw 'Falló la carga del esquema.' }
+    }
 
     Write-Host 'Aplicando la migracion de reprogramacion...'
     & $psql @commonArgs '-v' 'ON_ERROR_STOP=1' '-f' $migrationFile
     if ($LASTEXITCODE -ne 0) { throw 'Falló la migracion 006.' }
 
+    foreach ($rol in @('DOCENTE','ADMIN','ALUMNO')) {
+        $secreto = Read-Host "Clave privada para cuentas nuevas de $rol (minimo 10 caracteres)" -AsSecureString
+        try {
+            if ($secreto.Length -lt 10) { throw 'La clave es demasiado corta.' }
+            [Environment]::SetEnvironmentVariable("ASISTENCIA_DEMO_$rol", [Net.NetworkCredential]::new('', $secreto).Password)
+        } finally { $secreto.Dispose() }
+    }
     Write-Host 'Creando cuentas y cursos sinteticos...'
     & $psql @commonArgs '-v' 'ON_ERROR_STOP=1' '-f' $seedFile
     if ($LASTEXITCODE -ne 0) { throw 'Falló la carga de los datos sinteticos.' }
@@ -55,6 +68,9 @@ try {
 finally {
     Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue
     Remove-Item Env:PGSSLMODE -ErrorAction SilentlyContinue
+    foreach ($rol in @('DOCENTE','ADMIN','ALUMNO')) {
+        [Environment]::SetEnvironmentVariable("ASISTENCIA_DEMO_$rol", $null)
+    }
     $securePassword.Dispose()
     $dbPassword = $null
 }

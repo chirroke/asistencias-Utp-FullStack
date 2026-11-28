@@ -14,7 +14,7 @@ const authHeaders = (): HeadersInit => {
 // Se guarda el status HTTP en el Error para que quien llama pueda
 // distinguir, por ejemplo, un 404 real (sesión ya no activa) de un
 // error transitorio (500, red caída, token vencido).
-class ApiError extends Error {
+export class ApiError extends Error {
   status: number;
   constructor(message: string, status: number) {
     super(message);
@@ -63,8 +63,9 @@ export const abrirSesion = async (cursoId: string) => {
 };
 
 // Pide un nuevo token de QR para una sesión ya abierta
-export const generarQR = async (sesionId: string, duracionSegundos: number = 20) => {
+export const generarQR = async (sesionId: string, duracionSegundos: number = 20, signal?: AbortSignal) => {
   const response = await fetch(`${API_URL}/asistencia/generar-qr`, {
+    signal,
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...authHeaders() },
     body: JSON.stringify({ sesion_id: sesionId, duracion_segundos: duracionSegundos }),
@@ -72,8 +73,9 @@ export const generarQR = async (sesionId: string, duracionSegundos: number = 20)
   return manejarRespuesta(response);
 };
 
-export const obtenerAsistenciaEnVivo = async (sesionId: string) => {
+export const obtenerAsistenciaEnVivo = async (sesionId: string, signal?: AbortSignal) => {
   const response = await fetch(`${API_URL}/asistencia/sesion/${sesionId}/asistencia-vivo`, {
+    signal,
     headers: { ...authHeaders() },
   });
   return manejarRespuesta(response);
@@ -144,8 +146,9 @@ export const verificarSesion = async () => {
   return manejarRespuesta(response);
 };
 
-export const obtenerTicketAsistencia = async (sesionId: string) => {
+export const obtenerTicketAsistencia = async (sesionId: string, signal?: AbortSignal) => {
   const response = await fetch(`${API_URL}/asistencia/sesion/${sesionId}/ws-ticket`, {
+    signal,
     headers: { ...authHeaders() },
   });
   return manejarRespuesta(response) as Promise<{ ticket: string }>;

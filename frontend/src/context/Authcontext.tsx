@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import type { Usuario } from '../types';
-import { login as loginApi, verificarSesion } from '../services/api';
+import { ApiError, login as loginApi, verificarSesion } from '../services/api';
 
 interface AuthContextType {
   user: Usuario | null;
@@ -13,35 +13,43 @@ interface AuthContextType {
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [loading, setLoading] = useState<boolean>(() => Boolean(
-    localStorage.getItem('asistencia_token') && localStorage.getItem('asistencia_user')
-  ));
   const [user, setUser] = useState<Usuario | null>(() => {
     try {
       const saved = localStorage.getItem('asistencia_user');
-      return saved ? JSON.parse(saved) : null;
+      return saved && localStorage.getItem('asistencia_token') ? JSON.parse(saved) : null;
     } catch {
       localStorage.removeItem('asistencia_user');
       return null;
     }
   });
 
+  const [loading, setLoading] = useState(() => Boolean(user && localStorage.getItem('asistencia_token')));
+  const [initialUser] = useState(user);
+  const [retry, setRetry] = useState(0);
+  const [connectionError, setConnectionError] = useState(false);
+
   useEffect(() => {
     let vigente = true;
     const token = localStorage.getItem('asistencia_token');
-    if (!token || !user) {
-      return () => { vigente = false; };
+    if (!token || !initialUser) {
+      return;
     }
 
     verificarSesion()
       .then((data) => {
         if (!vigente) return;
-        if (data.usuario?.id !== user.id) throw new Error('La sesión no corresponde al usuario guardado');
+        if (data.usuario?.id !== initialUser.id) throw new ApiError('La sesión no corresponde al usuario guardado', 401);
+        setConnectionError(false);
         setUser(data.usuario);
         localStorage.setItem('asistencia_user', JSON.stringify(data.usuario));
       })
-      .catch(() => {
+      .catch((error) => {
         if (!vigente) return;
+        if (!(error instanceof ApiError) || (error.status !== 401 && error.status !== 403)) {
+          setConnectionError(true);
+          return;
+        }
+        setConnectionError(false);
         setUser(null);
         localStorage.removeItem('asistencia_user');
         localStorage.removeItem('asistencia_token');
@@ -49,7 +57,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       .finally(() => { if (vigente) setLoading(false); });
 
     return () => { vigente = false; };
-  }, []);
+  }, [initialUser, retry]);
 
   const login = async (email: string, pass: string): Promise<boolean> => {
     try {
@@ -66,8 +74,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
       return false;
     } catch (error) {
-      console.error('Error durante autenticación:', error);
-      return false;
+      if (error instanceof ApiError && error.status === 401) return false;
+      throw new Error('No se pudo conectar con el servicio de acceso. Espera unos segundos y vuelve a intentarlo.', { cause: error });
     }
   };
 
@@ -82,6 +90,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setUser(data.usuario);
     localStorage.setItem('asistencia_user', JSON.stringify(data.usuario));
   };
+
+  if (connectionError) {
+    return <main className="mx-auto max-w-md p-6">
+      <h1 className="text-xl font-bold">No pudimos comprobar tu sesión</h1>
+      <p className="my-3">Comprueba tu conexión y vuelve a intentarlo.</p>
+      <button type="button" className="rounded-lg bg-slate-900 px-4 py-2 text-white" onClick={() => { setLoading(true); setConnectionError(false); setRetry(n => n + 1); }}>Reintentar conexión</button>
+      <button type="button" className="ml-3 underline" onClick={() => { logout(); setConnectionError(false); }}>Cerrar sesión</button>
+    </main>;
+  }
 
   return (
     <AuthContext.Provider value={{ user, loading, login, logout, recargarPerfil }}>

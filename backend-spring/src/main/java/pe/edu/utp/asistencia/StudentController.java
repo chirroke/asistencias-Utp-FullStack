@@ -11,12 +11,13 @@ import org.springframework.http.HttpStatus;
 public class StudentController {
     private final SqlRepository db;private final LiveAttendance live;
     @Value("${app.face-threshold}") private double threshold;
-    public StudentController(SqlRepository db,LiveAttendance live){this.db=db;this.live=live;}
+    private final RiesgoService riesgo;
+    public StudentController(SqlRepository db,LiveAttendance live,RiesgoService riesgo){this.db=db;this.live=live;this.riesgo=riesgo;}
     private CurrentUser student(){var u=CurrentUser.get();u.roles("alumno");return u;}
     @GetMapping("/resumen") public Map<String,Object> summary(){
         var u=student();var info=required(db.rows("obtenerResumen-1",u.id()),404,"No existe un perfil de alumno para esta cuenta.");info.put("codigo",info.get("codigo_alumno"));var courses=db.rows("obtenerResumen-2",u.id());
         int classes=0,present=0,absent=0,justified=0;for(var c:courses){classes+=number(c.get("total_clases"));present+=number(c.get("presentes"));absent+=number(c.get("faltas"));justified+=number(c.get("justificadas"));}
-        return obj("alertas",db.rows("alertasAlumno",u.id()),"alumno",info,"resumen",obj("clases",classes,"presentes",present,"faltas",absent,"justificadas",justified,"porcentajeFaltas",classes==0?0:Math.round(absent*1000.0/classes)/10.0),"cursos",courses,"justificaciones",db.rows("obtenerResumen-3",u.id()),"historial",db.rows("obtenerResumen-4",u.id()),"faltasJustificables",db.rows("obtenerResumen-5",u.id()));
+        return obj("advertenciaPct",riesgo.umbralAdvertencia(),"minimoSesiones",riesgo.minimoSesiones(),"alertas",db.rows("alertasAlumno",u.id()),"alumno",info,"resumen",obj("clases",classes,"presentes",present,"faltas",absent,"justificadas",justified,"porcentajeFaltas",classes==0?0:Math.round(absent*1000.0/classes)/10.0),"cursos",courses,"justificaciones",db.rows("obtenerResumen-3",u.id()),"historial",db.rows("obtenerResumen-4",u.id()),"faltasJustificables",db.rows("obtenerResumen-5",u.id()));
     }
     @PostMapping({"/alertas/{id}/leer","/alertas/leer-todas"})
     public Map<String,Object> leer(@PathVariable(required=false) UUID id) {

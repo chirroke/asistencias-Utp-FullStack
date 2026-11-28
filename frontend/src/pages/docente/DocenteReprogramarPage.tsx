@@ -3,8 +3,14 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, CalendarClock, CheckCircle2, Clock3 } from 'lucide-react';
 import { obtenerHistorialReprogramaciones, obtenerMisCursos, reprogramarClase } from '../../services/api';
 
-type Curso = { id: string; codigo: string; nombre: string; seccion: string };
+type Curso = { periodo?: string; id: string; codigo: string; nombre: string; seccion: string };
 type Cambio = { id: string; codigo: string; nombre: string; seccionOrigen: string; seccionDestino: string; fecha: string; horaInicio: string; horaFin: string; motivo: string; solicitadaEn: string };
+
+function mananaEnLima() {
+  const manana = new Date();
+  manana.setUTCDate(manana.getUTCDate() + 1);
+  return new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Lima', year: 'numeric', month: '2-digit', day: '2-digit' }).format(manana);
+}
 
 export function DocenteReprogramarPage() {
   const { cursoId = '' } = useParams();
@@ -12,6 +18,7 @@ export function DocenteReprogramarPage() {
   const [cursos, setCursos] = useState<Curso[]>([]);
   const [historial, setHistorial] = useState<Cambio[]>([]);
   const [destino, setDestino] = useState('');
+  const [minFecha, setMinFecha] = useState(mananaEnLima);
   const [fecha, setFecha] = useState('');
   const [horaInicio, setHoraInicio] = useState('08:00');
   const [horaFin, setHoraFin] = useState('10:00');
@@ -35,7 +42,7 @@ export function DocenteReprogramarPage() {
   }, []);
 
   const curso = cursos.find((c) => c.id === cursoId);
-  const seccionesDestino = useMemo(() => cursos.filter((c) => c.codigo === curso?.codigo && c.id !== cursoId), [cursos, curso, cursoId]);
+  const seccionesDestino = useMemo(() => cursos.filter((c) => c.codigo === curso?.codigo && c.id !== cursoId && c.periodo === curso?.periodo), [cursos, curso, cursoId]);
 
   const enviar = async (event: React.FormEvent) => {
     event.preventDefault(); setError(''); setAviso(''); setEnviando(true);
@@ -65,7 +72,7 @@ export function DocenteReprogramarPage() {
           <label className="block text-sm font-semibold">Nueva sección<select required value={destino} onChange={(e) => setDestino(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 bg-white p-3"><option value="">Elige otra sección</option>{seccionesDestino.map((c) => <option key={c.id} value={c.id}>Sección {c.seccion}</option>)}</select></label>
           {seccionesDestino.length === 0 && <p className="text-xs text-amber-700">No hay otra sección de este curso asignada a tu cuenta en los datos actuales.</p>}
           <div className="grid gap-3 sm:grid-cols-3">
-            <label className="text-sm font-semibold">Fecha<input required type="date" min={new Date(Date.now() + 86400000).toISOString().slice(0, 10)} value={fecha} onChange={(e) => setFecha(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 p-3"/></label>
+            <label className="text-sm font-semibold">Fecha<input required type="date" min={minFecha} onFocus={() => setMinFecha(mananaEnLima())} value={fecha} onChange={(e) => setFecha(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 p-3"/></label>
             <label className="text-sm font-semibold">Hora de inicio<input required type="time" value={horaInicio} onChange={(e) => setHoraInicio(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 p-3"/></label>
             <label className="text-sm font-semibold">Hora de fin<input required type="time" value={horaFin} onChange={(e) => setHoraFin(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 p-3"/></label>
           </div>
