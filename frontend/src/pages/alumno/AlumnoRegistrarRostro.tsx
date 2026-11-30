@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowLeft, Camera, CheckCircle2, LoaderCircle, ScanFace, ShieldCheck } from 'lucide-react';
-import { analizarRostro, capturarJpeg, cargarModelosFaciales } from '../../services/biometria';
+import { analizarRostro, cargarModelosFaciales } from '../../services/biometria';
 import { registrarRostroAlumno } from '../../services/api';
 import { useAuth } from '../../context/Authcontext';
 
@@ -45,8 +45,7 @@ export default function AlumnoRegistrarRostro() {
     setGuardando(true); setError(''); setExito(''); setCalidad('Analizando rostro e iluminación…');
     try {
       const analisis = await analizarRostro(video);
-      const foto = await capturarJpeg(video);
-      await registrarRostroAlumno(foto, analisis.embedding);
+      await registrarRostroAlumno(analisis.foto, analisis.embedding);
       await recargarPerfil();
       setCalidad(analisis.calidad);
       setExito('Rostro registrado correctamente. Ya puedes usar el escáner QR.');
