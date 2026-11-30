@@ -272,14 +272,14 @@ export const resolverJustificacionAdmin = async (id: string, decision: 'aprobada
   return manejarRespuesta(response);
 };
 
-const obtenerArchivo = async (path: string) => {
-  const response = await fetch(`${API_URL}${path}`, { headers: authHeaders() });
+const obtenerArchivo = async (path: string, signal?: AbortSignal) => {
+  const response = await fetch(`${API_URL}${path}`, { headers: authHeaders(), signal });
   if (!response.ok) throw new Error('No se pudo abrir el archivo adjunto.');
   return response.blob();
 };
 
 export const obtenerEvidenciaJustificacion = (id: string) => obtenerArchivo(`/alumno/justificaciones/${id}/evidencia`);
-export const obtenerEvidenciaJustificacionAdmin = (id: string) => obtenerArchivo(`/admin/justificaciones/${id}/evidencia`);
+export const obtenerEvidenciaJustificacionAdmin = (id: string, signal?: AbortSignal) => obtenerArchivo(`/admin/justificaciones/${id}/evidencia`, signal);
 
 export const enviarIncidenciaDocente = async (sesionId: string, tipo: string, descripcion: string, evidencia: File) => {
   const form = new FormData();
@@ -367,7 +367,7 @@ export const reprogramarClase = async (
 };
 
 
-export const obtenerEvidenciaJustificacionDocente = (id: string) => obtenerArchivo(`/docente/justificaciones/${id}/evidencia`);
+export const obtenerEvidenciaJustificacionDocente = (id: string, signal?: AbortSignal) => obtenerArchivo(`/docente/justificaciones/${id}/evidencia`, signal);
 
 export type ClaseProgramada = { id: string; fecha: string; horaInicio: string; horaFin: string };
 export const listarProgramaciones = async (cursoId: string): Promise<{ sesiones: ClaseProgramada[] }> =>
